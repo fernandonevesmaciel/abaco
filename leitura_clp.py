@@ -17,6 +17,7 @@ CONFIG_ABACOS = {
     "abaco_1": {
         "nome_display": "Ábaco 1 (PCC-1B)",
         "prefixo_firebase": "",
+        "offset_velocidade": 44,
         "offsets": {
             "contaminacao": 2
         }
@@ -24,6 +25,7 @@ CONFIG_ABACOS = {
     "abaco_2": {
         "nome_display": "Ábaco 2 (Offset 72)",
         "prefixo_firebase": "abaco_2/",
+        "offset_velocidade": 92,
         "offsets": {
             "contaminacao": 72
         }
@@ -46,17 +48,17 @@ def conectar_clp():
 
 
 def ler_dados_clp():
-    # Lê do byte 0 até o 73 (74 bytes no total para alcançar o INT no offset 72)
-    tamanho_leitura = 74
+    # Lê do byte 0 até o 93 (94 bytes no total para alcançar o INT no offset 92)
+    tamanho_leitura = 94
     dados = plc.read_area(0x84, DB_NUMERO, 0, tamanho_leitura)
 
     leitura = {
-        "Frangos_Hora": get_int(dados, 44),
         "abaco_1": {},
         "abaco_2": {}
     }
 
     for abaco_id, cfg in CONFIG_ABACOS.items():
+        leitura[abaco_id]["Frangos_Hora"] = get_int(dados, cfg["offset_velocidade"])
         for nome_doenca, byte_inicio in cfg["offsets"].items():
             leitura[abaco_id][nome_doenca] = get_int(dados, byte_inicio)
 
@@ -137,7 +139,7 @@ totais_banco = {
 conectar_clp()
 
 try:
-    print("Monitorando turnos, gráficos e contaminações (Offsets 2 e 72) na DB38...")
+    print("Monitorando turnos, gráficos, velocidades (Offsets 44 e 92) e contaminações (Offsets 2 e 72) na DB38...")
     while True:
         if not plc.get_connected():
             conectar_clp()
@@ -153,23 +155,23 @@ try:
                 for abaco_id in CONFIG_ABACOS.keys():
                     totais_banco[abaco_id] = buscar_totais_atuais_firebase(abaco_id, chave_hoje)
                     payload_inicial = totais_banco[abaco_id].copy()
-                    payload_inicial["Frangos_Hora"] = estado_atual["Frangos_Hora"]
+                    payload_inicial["Frangos_Hora"] = estado_atual[abaco_id]["Frangos_Hora"]
                     atualizar_totais_firebase(abaco_id, chave_hoje, payload_inicial)
 
                 ultima_chave = chave_hoje
                 ultimo_estado = {
-                    "Frangos_Hora": estado_atual["Frangos_Hora"],
                     "abaco_1": estado_atual["abaco_1"].copy(),
                     "abaco_2": estado_atual["abaco_2"].copy()
                 }
                 time.sleep(2)
                 continue
 
-            vel_alterada = estado_atual["Frangos_Hora"] != ultimo_estado.get("Frangos_Hora")
-
             # Processa cada ábaco de forma independente
             for abaco_id, cfg in CONFIG_ABACOS.items():
                 houve_alteracao = False
+                vel_atual = estado_atual[abaco_id]["Frangos_Hora"]
+                vel_anterior = ultimo_estado.get(abaco_id, {}).get("Frangos_Hora")
+                vel_alterada = vel_atual != vel_anterior
 
                 for doenca in cfg["offsets"].keys():
                     val_atual = estado_atual[abaco_id][doenca]
@@ -180,18 +182,17 @@ try:
                         totais_banco[abaco_id][doenca] += quantidade
                         houve_alteracao = True
                         print(f"🚨 [{cfg['nome_display']}] Nova ocorrência: {doenca} (+{quantidade}) às {datetime.now().strftime('%H:%M:%S')}")
-                        registrar_ocorrencia(abaco_id, chave_hoje, doenca, estado_atual["Frangos_Hora"], quantidade)
+                        registrar_ocorrencia(abaco_id, chave_hoje, doenca, vel_atual, quantidade)
 
                     elif val_atual < val_anterior:
                         print(f"🔄 [{cfg['nome_display']}] Contador do CLP zerado ({doenca}). Total do banco mantido em {totais_banco[abaco_id][doenca]}.")
 
                 if houve_alteracao or vel_alterada:
                     payload = totais_banco[abaco_id].copy()
-                    payload["Frangos_Hora"] = estado_atual["Frangos_Hora"]
+                    payload["Frangos_Hora"] = vel_atual
                     atualizar_totais_firebase(abaco_id, chave_hoje, payload)
 
             ultimo_estado = {
-                "Frangos_Hora": estado_atual["Frangos_Hora"],
                 "abaco_1": estado_atual["abaco_1"].copy(),
                 "abaco_2": estado_atual["abaco_2"].copy()
             }
