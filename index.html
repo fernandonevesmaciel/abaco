@@ -26,7 +26,7 @@
             gap: 28px;
             max-width: 1280px;
             width: 100%;
-            margin: auto; /* Centraliza tanto na horizontal quanto na vertical */
+            margin: auto;
         }
 
         .container {
@@ -127,7 +127,6 @@
             background-color: #12246b;
         }
 
-        /* 2 colunas simétricas para preencher toda a largura interna de cada ábaco */
         .grid-cards {
             display: grid;
             grid-template-columns: repeat(2, 1fr);
@@ -330,14 +329,14 @@
                 arquivoSufixo: 'PCC-1B',
                 corRGB: [179, 36, 0],
                 noFirebase: null,
-                primeiraCarga: true
+                ultimoTopoConhecido: null
             },
             2: {
                 tituloRelatorio: 'PCC-1B - DIF',
                 arquivoSufixo: 'PCC-1B - DIF',
                 corRGB: [27, 54, 156],
                 noFirebase: 'abaco_2',
-                primeiraCarga: true
+                ultimoTopoConhecido: null
             }
         };
 
@@ -352,6 +351,16 @@
             try {
                 const response = await fetch(`${FIREBASE_URL_DADOS}?t=${new Date().getTime()}`);
                 const json = await response.json();
+
+                if (!response.ok || (json && json.error)) {
+                    const msgErro = json?.error || `HTTP ${response.status}`;
+                    [1, 2].forEach(id => {
+                        document.getElementById(`containerCards_${id}`).innerHTML =
+                            `<div class="sem-dados" style="color: #b32400; font-weight: bold;">Erro no Firebase: ${msgErro}</div>`;
+                    });
+                    return;
+                }
+
                 if (json) {
                     dadosGlobais = json;
                     [1, 2].forEach(id => {
@@ -361,6 +370,10 @@
                 }
             } catch (error) {
                 console.error("Erro ao carregar Firebase:", error);
+                [1, 2].forEach(id => {
+                    document.getElementById(`containerCards_${id}`).innerHTML =
+                        `<div class="sem-dados" style="color: #b32400; font-weight: bold;">Falha de conexão com o Firebase (${error.message})</div>`;
+                });
             }
         }
 
@@ -393,14 +406,21 @@
                 }
             });
 
-            if (CONFIG_PAINEIS[id].primeiraCarga && select.options.length > 0) {
-                select.value = select.options[0].value;
-                CONFIG_PAINEIS[id].primeiraCarga = false;
+            if (select.options.length === 0) return;
+
+            const topoAtual = select.options[0].value;
+            const cfg = CONFIG_PAINEIS[id];
+
+            // Avança automaticamente para o turno/dia mais recente caso o operador não tenha fixado um turno antigo
+            if (!cfg.ultimoTopoConhecido || (topoAtual !== cfg.ultimoTopoConhecido && selecionado === cfg.ultimoTopoConhecido)) {
+                select.value = topoAtual;
             } else if ([...select.options].some(o => o.value === selecionado)) {
                 select.value = selecionado;
-            } else if (select.options.length > 0) {
-                select.value = select.options[0].value;
+            } else {
+                select.value = topoAtual;
             }
+
+            cfg.ultimoTopoConhecido = topoAtual;
         }
 
         function formatarNome(nome) {
@@ -413,7 +433,8 @@
         }
 
         function renderizarTela(id) {
-            const data = document.getElementById(`dataSelect_${id}`).value;
+            const select = document.getElementById(`dataSelect_${id}`);
+            const data = select.value;
             const container = document.getElementById(`containerCards_${id}`);
             const baseTurnos = obterBaseTurnos(id);
 
@@ -423,6 +444,7 @@
             }
 
             const dadosDoDia = baseTurnos[data];
+            const ehTurnoMaisRecente = select.options.length > 0 && data === select.options[0].value;
             container.innerHTML = '';
 
             container.innerHTML += `
@@ -435,9 +457,11 @@
             const frangosHora = Number(dadosDoDia.Frangos_Hora ?? dadosGlobais[data]?.Frangos_Hora) || 0;
             let contHora = 0;
 
-            const horaAtual = dadosDoDia.ultima_atualizacao
-                ? dadosDoDia.ultima_atualizacao.split(':')[0].padStart(2, '0')
-                : new Date().getHours().toString().padStart(2, '0');
+            const horaAtual = ehTurnoMaisRecente
+                ? new Date().getHours().toString().padStart(2, '0')
+                : (dadosDoDia.ultima_atualizacao
+                    ? dadosDoDia.ultima_atualizacao.split(':')[0].padStart(2, '0')
+                    : new Date().getHours().toString().padStart(2, '0'));
 
             if (dadosDoDia.logs) {
                 Object.values(dadosDoDia.logs).forEach(log => {
